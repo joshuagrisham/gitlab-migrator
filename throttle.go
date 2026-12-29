@@ -215,7 +215,7 @@ func (t *throttlingTransport) lowerWriteRate() {
 	}
 	t.lastLimited = now
 	limit := t.writes.Limit() / 2
-	if floor := rate.Every(time.Hour / minWritesPerHour); limit < floor {
+	if floor := min(rate.Every(time.Hour/minWritesPerHour), t.configured); limit < floor {
 		limit = floor
 	}
 	t.writes.SetLimit(limit)

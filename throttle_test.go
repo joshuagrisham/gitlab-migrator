@@ -367,7 +367,7 @@ func TestWriteRateRecoversAfterQuietPeriod(t *testing.T) {
 
 func TestWriteLimitFloor(t *testing.T) {
 	ensureTestLogger()
-	tr := newThrottlingTransport(roundTripFunc(nil), 150)
+	tr := newThrottlingTransport(roundTripFunc(nil), 300)
 	tr.lowerWriteRate()
 	tr.lastLimited = time.Time{}
 	tr.lowerWriteRate()

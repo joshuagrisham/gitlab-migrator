@@ -446,6 +446,7 @@ func (p *project) migrateMergeRequests(ctx context.Context) {
 	// Report errors and drop failed merge requests in GitLab order, so log output and counts are deterministic.
 	// Prepare errors for merge requests without a pull request abort the project: creating the
 	// others would shift GitHub pull request numbers away from GitLab merge request order.
+	// With -skip-invalid-merge-requests the others are migrated anyway.
 	work := make([]*mrWork, 0, len(selected))
 	var unnumbered []int
 	for i, w := range prepared {
@@ -463,8 +464,8 @@ func (p *project) migrateMergeRequests(ctx context.Context) {
 		work = append(work, w)
 	}
 
-	if len(unnumbered) > 0 {
-		sendErr(fmt.Errorf("aborting merge request migration for %s/%s to keep pull request numbers in merge request order: merge requests %v without a pull request failed to prepare; rerun after fixing the cause", p.gitlabPath[0], p.gitlabPath[1], unnumbered))
+	if len(unnumbered) > 0 && !skipInvalidMergeRequests {
+		sendErr(fmt.Errorf("aborting merge request migration for %s/%s to keep pull request numbers in merge request order: merge requests %v without a pull request failed to prepare; rerun after fixing the cause, or use -skip-invalid-merge-requests to migrate the others anyway", p.gitlabPath[0], p.gitlabPath[1], unnumbered))
 		return
 	}
 
@@ -538,7 +539,7 @@ func (p *project) fetchCommitsBySHA(ctx context.Context, shas []string) error {
 	}
 
 	err := p.fetchMissingCommits(ctx, missing)
-	if err == nil || len(missing) == 1 || ctx.Err() != nil {
+	if err == nil || ctx.Err() != nil {
 		return err
 	}
 
@@ -610,15 +611,7 @@ func (p *project) mergeRequestFinalComment(ctx context.Context, mergeRequest *gi
 			return "_Unknown_", nil
 		}
 
-		name := user.Name
-		gitlabUser, err := getGitlabUser(ctx, user.Username)
-		if err != nil {
-			return "", fmt.Errorf("retrieving gitlab user: %v", err)
-		}
-		if gitlabUser.WebsiteURL != "" {
-			name = "@" + strings.TrimPrefix(strings.ToLower(gitlabUser.WebsiteURL), "https://github.com/")
-		}
-		return name, nil
+		return githubNameForGitlabUser(ctx, user.Username, user.Name)
 	}
 
 	var summary string
@@ -803,14 +796,9 @@ func (p *project) prepareMergeRequest(ctx context.Context, mergeRequest *gitlab.
 		w.targetRef = p.defaultBranch
 	}
 
-	w.author = mergeRequest.Author.Name
-
-	author, err := getGitlabUser(ctx, mergeRequest.Author.Username)
-	if err != nil {
-		return nil, fmt.Errorf("retrieving gitlab user: %v", err)
-	}
-	if author.WebsiteURL != "" {
-		w.author = "@" + strings.TrimPrefix(strings.ToLower(author.WebsiteURL), "https://github.com/")
+	var err error
+	if w.author, err = githubNameForGitlabUser(ctx, mergeRequest.Author.Username, mergeRequest.Author.Name); err != nil {
+		return nil, fmt.Errorf("merge request %d: %v", mergeRequest.IID, err)
 	}
 
 	logger.Debug("determining merge request approvers", "name", p.gitlabPath[1], "group", p.gitlabPath[0], "project_id", p.project.ID, "merge_request_id", mergeRequest.IID)
@@ -821,15 +809,10 @@ func (p *project) prepareMergeRequest(ctx context.Context, mergeRequest *gitlab.
 	} else {
 		for _, award := range awards {
 			if award.Name == "thumbsup" {
-				approver := award.User.Name
-
-				approverUser, err := getGitlabUser(ctx, award.User.Username)
+				approver, err := githubNameForGitlabUser(ctx, award.User.Username, award.User.Name)
 				if err != nil {
-					sendErr(fmt.Errorf("retrieving gitlab user: %v", err))
+					sendErr(err)
 					continue
-				}
-				if approverUser.WebsiteURL != "" {
-					approver = "@" + strings.TrimPrefix(strings.ToLower(approverUser.WebsiteURL), "https://github.com/")
 				}
 
 				w.approvers = append(w.approvers, approver)
@@ -1013,14 +996,9 @@ func (p *project) writeMergeRequest(ctx context.Context, w *mrWork, index *githu
 			continue
 		}
 
-		githubCommentAuthorName := comment.Author.Name
-
-		commentAuthor, err := getGitlabUser(ctx, comment.Author.Username)
+		githubCommentAuthorName, err := githubNameForGitlabUser(ctx, comment.Author.Username, comment.Author.Name)
 		if err != nil {
-			return false, fmt.Errorf("retrieving gitlab user: %v", err)
-		}
-		if commentAuthor.WebsiteURL != "" {
-			githubCommentAuthorName = "@" + strings.TrimPrefix(strings.ToLower(commentAuthor.WebsiteURL), "https://github.com/")
+			return false, err
 		}
 
 		commentBody := fmt.Sprintf(`> [!NOTE]

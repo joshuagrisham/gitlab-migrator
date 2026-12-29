@@ -120,11 +120,11 @@ func TestFetchCommitsBySHAFallsBackToSingleFetches(t *testing.T) {
 	})
 }
 
-func TestFetchCommitsBySHASingleMissingReturnsError(t *testing.T) {
+func TestFetchCommitsBySHASingleMissingIsNotFatal(t *testing.T) {
 	p, _ := newFetchTestProject(t)
 
-	if err := p.fetchCommitsBySHA(context.Background(), []string{strings.Repeat("1", 40)}); err == nil {
-		t.Error("expected an error when the only commit cannot be fetched")
+	if err := p.fetchCommitsBySHA(context.Background(), []string{strings.Repeat("1", 40)}); err != nil {
+		t.Errorf("one missing commit must not fail the project: %v", err)
 	}
 }
 
