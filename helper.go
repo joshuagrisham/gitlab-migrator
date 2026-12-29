@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -85,6 +86,26 @@ func getGithubUser(ctx context.Context, username string) (*github.User, error) {
 	return user, nil
 }
 
+// errGitlabUserNotFound is returned by getGitlabUser when GitLab does not list the user, for example after deletion.
+var errGitlabUserNotFound = errors.New("GitLab user not found")
+
+// githubNameForGitlabUser returns the user's GitHub handle when their GitLab profile links to one,
+// and otherwise name. A user that GitLab no longer lists is not an error.
+func githubNameForGitlabUser(ctx context.Context, username, name string) (string, error) {
+	user, err := getGitlabUser(ctx, username)
+	if errors.Is(err, errGitlabUserNotFound) {
+		logger.Debug("GitLab user not found, using the name from the merge request", "username", username, "name", name)
+		return name, nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("retrieving gitlab user: %v", err)
+	}
+	if user.WebsiteURL != "" {
+		return "@" + strings.TrimPrefix(strings.ToLower(user.WebsiteURL), "https://github.com/"), nil
+	}
+	return name, nil
+}
+
 func getGitlabUser(ctx context.Context, username string) (*gitlab.User, error) {
 	user := cache.getGitlabUser(username)
 	if user == nil {
@@ -103,7 +124,7 @@ func getGitlabUser(ctx context.Context, username string) (*gitlab.User, error) {
 			}
 		}
 
-		return nil, fmt.Errorf("GitLab user not found: %s", username)
+		return nil, fmt.Errorf("%w: %s", errGitlabUserNotFound, username)
 	}
 
 	return user, nil
